@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f6f73">
+<title>ParkinToday</title>
+<script src="ble-shim.js"></script>  <!-- Android app: native Bluetooth bridge (no effect in a normal browser) -->
+<style>
+  :root {
+    --teal: #138a8f; --teal-dk: #0f6f73; --teal-lt: #e3f3f3;
+    --grey-9: #1f2428; --grey-7: #4a525a; --grey-5: #8f98a1; --grey-2: #e6e9ec; --grey-1: #f4f6f7;
+    --red: #c0392b; --amber: #c98a12; --green: #1e8e5a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         background: var(--grey-1); color: var(--grey-9); min-height: 100vh; }
+  header { background: var(--teal-dk); color: #fff; padding: 18px 20px 16px; }
+  header h1 { margin: 0; font-size: 22px; letter-spacing: .3px; }
+  header p { margin: 4px 0 0; opacity: .8; font-size: 13px; }
+  main { max-width: 460px; margin: 0 auto; padding: 16px; }
+  .card { background: #fff; border-radius: 14px; padding: 16px; margin-bottom: 14px;
+          box-shadow: 0 1px 2px rgba(0,0,0,.06), 0 2px 10px rgba(0,0,0,.04); }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .pill { font-size: 13px; padding: 4px 10px; border-radius: 99px; background: var(--grey-2); color: var(--grey-7); }
+  .pill.ok { background: var(--teal-lt); color: var(--teal-dk); }
+  .pill.bad { background: #fbe9e7; color: var(--red); }
+  button { font: inherit; border: 0; border-radius: 12px; cursor: pointer; }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  .btn-connect { background: var(--teal); color: #fff; padding: 10px 16px; font-weight: 600; }
+  .btn-ghost { background: var(--grey-2); color: var(--grey-7); padding: 10px 14px; }
+  .state { font-size: 30px; font-weight: 700; margin: 6px 0 2px; }
+  .sub { color: var(--grey-5); font-size: 13px; }
+  .switches { display: flex; gap: 10px; margin-top: 14px; }
+  .sw { flex: 1; border: 1px solid var(--grey-2); border-radius: 10px; padding: 10px; font-size: 13px; color: var(--grey-7); }
+  .sw b { display: block; font-size: 15px; color: var(--grey-9); margin-top: 2px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--grey-5); margin-right: 6px; }
+  .dot.on { background: var(--green); }
+  .dot.warn { background: var(--red); }
+  .sw.alert { border-color: var(--red); background: #fdf1ef; }
+  .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .big { padding: 22px 10px; font-size: 18px; font-weight: 700; color: #fff; }
+  .lower { background: var(--teal); }
+  .raise { background: var(--grey-7); }
+  .stop { grid-column: span 2; background: var(--red); padding: 16px; font-size: 18px; font-weight: 700; color: #fff; }
+  .big small { display: block; font-weight: 400; font-size: 12px; opacity: .8; margin-top: 4px; }
+  #log { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--grey-7);
+         max-height: 160px; overflow-y: auto; white-space: pre-wrap; margin: 8px 0 0; }
+  .warn { background: #fff7e6; color: #7a5300; border-radius: 10px; padding: 10px 12px; font-size: 14px; display: none; }
+  /* PIN dialog */
+  #pinBack { position: fixed; inset: 0; background: rgba(15,20,25,.5); display: none; align-items: center; justify-content: center; padding: 20px; }
+  #pinBox { background: #fff; border-radius: 16px; padding: 20px; width: 100%; max-width: 340px; }
+  #pinBox h2 { margin: 0 0 6px; font-size: 18px; }
+  #pinInput { width: 100%; font-size: 26px; letter-spacing: 8px; text-align: center; padding: 10px;
+              border: 2px solid var(--grey-2); border-radius: 10px; margin: 12px 0; }
+  #pinInput:focus { outline: none; border-color: var(--teal); }
+  label.rem { font-size: 14px; color: var(--grey-7); display: flex; gap: 8px; align-items: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ParkinToday</h1>
+  <p>Slot barrier control</p>
+</header>
+
+<main>
+  <div class="warn" id="noBt">
+    This browser can't use Bluetooth. Open this page in <b>Chrome</b> or <b>Edge</b> on Android, Windows or Mac
+    (on iPhone, use the <b>Bluefy</b> browser). It must be opened over <b>https</b> or from <b>localhost</b>.
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div>
+        <div class="sub">Bot</div>
+        <div id="botName" style="font-weight:600">Not connected</div>
+      </div>
+      <span class="pill" id="connPill">Offline</span>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <button class="btn-connect" id="btnConnect">Connect to bot</button>
+      <button class="btn-ghost" id="btnDisconnect" disabled>Disconnect</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="sub">Barrier</div>
+    <div class="state" id="stateText">—</div>
+    <div class="sub" id="stateHint">Connect to see the barrier.</div>
+    <div class="switches">
+      <div class="sw"><span class="dot" id="dotUp"></span>UP switch<b id="swUp">—</b></div>
+      <div class="sw"><span class="dot" id="dotDn"></span>DOWN switch<b id="swDn">—</b></div>
+    </div>
+    <div class="switches">
+      <div class="sw" id="irBox"><span class="dot" id="dotIr"></span>Ultrasonic (car detect)<b id="irTxt">—</b></div>
+    </div>
+    <div class="switches">
+      <div class="sw">Sensor 1 distance<b id="dist1">—</b></div>
+      <div class="sw">Sensor 2 distance<b id="dist2">—</b></div>
+    </div>
+  </div>
+
+  <div class="card controls">
+    <button class="big lower" id="btnLower" disabled>Lower barrier<small>let a car in or out</small></button>
+    <button class="big raise" id="btnRaise" disabled>Raise barrier<small>reserve the slot</small></button>
+    <button class="stop" id="btnStop" disabled>STOP</button>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div class="sub">Activity</div>
+      <button class="btn-ghost" id="btnForget" style="padding:6px 10px;font-size:13px">Forget PIN</button>
+    </div>
+    <div id="log"></div>
+  </div>
+</main>
+
+<div id="pinBack">
+  <div id="pinBox">
+    <h2>Enter bot PIN</h2>
+    <div class="sub">The 6-digit PIN set in the bot's firmware (APP_PIN).</div>
+    <input id="pinInput" type="password" inputmode="numeric" maxlength="12" autocomplete="off">
+    <label class="rem"><input type="checkbox" id="pinRemember" checked> Remember on this device</label>
+    <div class="row" style="margin-top:16px">
+      <button class="btn-ghost" id="pinCancel">Cancel</button>
+      <button class="btn-connect" id="pinOk">Unlock</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const SVC       = "7a5e0001-1c2b-4f6a-9d1e-5b8c3a2f4e10";
+const CH_NONCE  = "7a5e0002-1c2b-4f6a-9d1e-5b8c3a2f4e10";
+const CH_AUTH   = "7a5e0003-1c2b-4f6a-9d1e-5b8c3a2f4e10";
+const CH_CMD    = "7a5e0004-1c2b-4f6a-9d1e-5b8c3a2f4e10";
+const CH_STATUS = "7a5e0005-1c2b-4f6a-9d1e-5b8c3a2f4e10";
+const CH_DIST   = "7a5e0010-1c2b-4f6a-9d1e-5b8c3a2f4e10";
+const PIN_KEY   = "parkintoday_pin";
+
+const $ = (id) => document.getElementById(id);
+let device = null, ch = {}, unlocked = false, usedSavedPin = false, irBlocked = false;
+
+const STATES = {
+  IDLE:     ["Idle", "Waiting for a command."],
+  LOCKED:   ["Locked", "Checking the PIN..."],
+  READY:    ["Ready", "Unlocked. Choose Lower or Raise."],
+  LOWERING: ["Lowering...", "Stops when the DOWN switch is pressed."],
+  RAISING:  ["Raising...", "Stops when the UP switch is pressed."],
+  DOWN:     ["Down", "Barrier is lowered. The slot is open."],
+  UP:       ["Up", "Barrier is raised. The slot is reserved."],
+  STOPPED:  ["Stopped", "Stopped from the app or Serial Monitor."],
+  TIMEOUT:  ["Timeout", "Ran 6 s without reaching a switch. Check the switch and wiring."],
+  BLOCKED:  ["Blocked", "The ultrasonic sensor sees a car or object. Clear it, then raise again."],
+  AUTHFAIL: ["Wrong PIN", "The bot refused the PIN and disconnected."],
+  LOCKOUT:  ["Locked out", "Too many wrong PINs. Wait 30 s and try again."]
+};
+
+function log(msg) {
+  const t = new Date().toLocaleTimeString();
+  const el = $("log");
+  el.textContent = `${t}  ${msg}\n` + el.textContent;
+}
+
+function setConn(text, cls) {
+  const p = $("connPill");
+  p.textContent = text;
+  p.className = "pill" + (cls ? " " + cls : "");
+}
+
+function setControls(on) {
+  ["btnLower", "btnRaise", "btnStop"].forEach((id) => ($(id).disabled = !on));
+}
+
+function showStatus(raw) {
+  const [word, up, dn, ir] = raw.trim().split(",");
+  irBlocked = ir === "1";
+  if (ir === undefined) {
+    $("irTxt").textContent = "not reported";
+  } else {
+    $("irTxt").textContent = irBlocked ? "Car / object detected" : "Clear";
+    $("dotIr").className = "dot" + (irBlocked ? " warn" : " on");
+    $("irBox").className = "sw" + (irBlocked ? " alert" : "");
+  }
+  if (unlocked) $("btnRaise").disabled = irBlocked;
+  const [title, hint] = STATES[word] || [word, ""];
+  $("stateText").textContent = title;
+  $("stateHint").textContent = hint;
+  $("swUp").textContent = up === "1" ? "Pressed" : "Released";
+  $("swDn").textContent = dn === "1" ? "Pressed" : "Released";
+  $("dotUp").className = "dot" + (up === "1" ? " on" : "");
+  $("dotDn").className = "dot" + (dn === "1" ? " on" : "");
+  $("stateText").style.color =
+    word === "TIMEOUT" || word === "AUTHFAIL" || word === "LOCKOUT" || word === "BLOCKED" ? "var(--red)" :
+    word === "LOWERING" || word === "RAISING" ? "var(--amber)" : "";
+
+  if (word === "READY" && !unlocked) {
+    unlocked = true;
+    setConn("Connected", "ok");
+    setControls(true);
+    $("btnRaise").disabled = irBlocked;
+    log("PIN accepted, controls unlocked");
+  }
+  if (word === "AUTHFAIL") {
+    if (usedSavedPin) localStorage.removeItem(PIN_KEY);
+    setConn("Wrong PIN", "bad");
+    log("wrong PIN" + (usedSavedPin ? " (saved PIN cleared)" : ""));
+  }
+  if (word === "LOCKOUT") { setConn("Locked out", "bad"); log("locked out for 30 s"); }
+}
+
+function showDist(raw) {
+  const [a, b] = raw.trim().split(",");
+  const fmt = (v) => (v === undefined ? "—" : v === "999" ? "no echo" : v + " cm");
+  $("dist1").textContent = fmt(a);
+  $("dist2").textContent = fmt(b);
+}
+
+function askPin() {
+  return new Promise((resolve) => {
+    $("pinInput").value = "";
+    $("pinBack").style.display = "flex";
+    setTimeout(() => $("pinInput").focus(), 50);
+    const done = (val) => {
+      $("pinBack").style.display = "none";
+      $("pinOk").onclick = $("pinCancel").onclick = null;
+      $("pinInput").onkeydown = null;
+      resolve(val);
+    };
+    $("pinOk").onclick = () => done($("pinInput").value.trim());
+    $("pinCancel").onclick = () => done(null);
+    $("pinInput").onkeydown = (e) => { if (e.key === "Enter") done($("pinInput").value.trim()); };
+  });
+}
+
+async function hmac16(pin, nonceBytes) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin),
+                                            { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, nonceBytes));
+  return mac.slice(0, 16);
+}
+
+async function write(charac, bytes) {
+  if (charac.writeValueWithResponse) return charac.writeValueWithResponse(bytes);
+  return charac.writeValue(bytes);
+}
+
+async function unlock() {
+  let pin = localStorage.getItem(PIN_KEY);
+  usedSavedPin = !!pin;
+  if (!pin) {
+    pin = await askPin();
+    if (!pin) { log("PIN cancelled"); disconnect(); return; }
+    if ($("pinRemember").checked) localStorage.setItem(PIN_KEY, pin);
+  }
+  const v = await ch.nonce.readValue();
+  const nonce = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+  const resp = await hmac16(pin, nonce);
+  await write(ch.auth, resp);
+  log("PIN sent (as a one-time code, not the PIN itself)");
+}
+
+async function connect() {
+  try {
+    setConn("Searching...");
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [SVC] }, { namePrefix: "ParkinToday" }],
+      optionalServices: [SVC]
+    });
+    device.addEventListener("gattserverdisconnected", onDisconnected);
+    $("botName").textContent = device.name || "ParkinToday bot";
+    setConn("Connecting...");
+    const server = await device.gatt.connect();
+    const svc = await server.getPrimaryService(SVC);
+    ch.nonce  = await svc.getCharacteristic(CH_NONCE);
+    ch.auth   = await svc.getCharacteristic(CH_AUTH);
+    ch.cmd    = await svc.getCharacteristic(CH_CMD);
+    ch.status = await svc.getCharacteristic(CH_STATUS);
+    ch.status.addEventListener("characteristicvaluechanged", (e) => {
+      const s = new TextDecoder().decode(e.target.value);
+      showStatus(s);
+      log("bot: " + s);
+    });
+    await ch.status.startNotifications();
+    const first = new TextDecoder().decode(await ch.status.readValue());
+    showStatus(first);
+    try {                                   // distance feed (firmware with ultrasonic support)
+      ch.dist = await svc.getCharacteristic(CH_DIST);
+      ch.dist.addEventListener("characteristicvaluechanged", (e) => showDist(new TextDecoder().decode(e.target.value)));
+      await ch.dist.startNotifications();
+      showDist(new TextDecoder().decode(await ch.dist.readValue()));
+    } catch (e) {
+      $("dist1").textContent = $("dist2").textContent = "not reported";
+    }
+    $("btnConnect").disabled = true;
+    $("btnDisconnect").disabled = false;
+    log("connected to " + $("botName").textContent);
+    await unlock();
+  } catch (err) {
+    log("connect failed: " + err.message);
+    setConn("Offline");
+  }
+}
+
+async function send(letter, label) {
+  if (!ch.cmd || !unlocked) return;
+  try {
+    await write(ch.cmd, new TextEncoder().encode(letter));
+    log("sent: " + label);
+  } catch (err) {
+    log("send failed: " + err.message);
+  }
+}
+
+function disconnect() {
+  if (device && device.gatt.connected) device.gatt.disconnect();
+}
+
+function onDisconnected() {
+  unlocked = false;
+  ch = {};
+  setControls(false);
+  $("btnConnect").disabled = false;
+  $("btnDisconnect").disabled = true;
+  if (!$("connPill").classList.contains("bad")) setConn("Offline");
+  log("disconnected");
+}
+
+$("btnConnect").onclick = connect;
+$("btnDisconnect").onclick = disconnect;
+$("btnLower").onclick = () => send("L", "lower");
+$("btnRaise").onclick = () => send("R", "raise");
+$("btnStop").onclick  = () => send("S", "stop");
+$("btnForget").onclick = () => { localStorage.removeItem(PIN_KEY); log("saved PIN forgotten"); };
+
+if (!navigator.bluetooth) {
+  $("noBt").style.display = "block";
+  $("btnConnect").disabled = true;
+}
+</script>
+</body>
+</html>
