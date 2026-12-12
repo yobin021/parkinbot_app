@@ -1,0 +1,6 @@
+{
+  "appId": "com.parkintoday.app",
+  "appName": "ParkinToday",
+  "webDir": "www",
+  "android": { "allowMixedContent": false }
+}
